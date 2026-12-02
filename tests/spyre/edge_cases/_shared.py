@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import gc
 import time
+from types import MethodType
 
 from transformers import (
     AutoTokenizer,
@@ -94,9 +95,17 @@ def _teardown(
     spyre_model: AutoSpyreModelForCausalLM,
     ref_model: PreTrainedModel | None,
 ) -> None:
-    del spyre_model
-    if ref_model is not None:
-        del ref_model
+    # Callers (and pytest tracebacks) still hold `model` here, and generate/forward are
+    # bound into it (self-cycles), so free its device memory now instead of at a later GC
+    # pass in the middle of the next test's model load.
+    for m in (spyre_model, ref_model):
+        if m is None:
+            continue
+        for name in [k for k, v in vars(m).items() if isinstance(v, MethodType)]:
+            del m.__dict__[name]
+        m._modules.clear()
+        m._parameters.clear()
+        m._buffers.clear()
     gc.collect()
 
 
